@@ -1,0 +1,85 @@
+@Library('boutique-lib') _
+
+// Everything that differs per service lives in this map.
+def svc = [
+  name:       'currencyservice',
+  path:       'services/currencyservice',
+  context:    'services/currencyservice',
+  image:      'currencyservice',
+  deployment: 'k8s/currency',
+  manifest:   'currency.yml',
+  testImage:  'node:24-alpine',
+  testCmd:    'npm ci && npm test',
+  testArgs:   ''
+]
+
+pipeline {
+  agent any
+
+  options {
+    disableConcurrentBuilds()
+    timeout(time: 40, unit: 'MINUTES')
+  }
+
+  parameters {
+    booleanParam(name: 'FORCE_BUILD', defaultValue: false,
+                 description: 'Build even when services/currencyservice did not change')
+  }
+
+  triggers {
+    pollSCM('H/2 * * * *')      // fallback; make the interval longer once the webhook works
+    // githubPush()             // WEBHOOK: install the GitHub plugin, then uncomment this line
+  }
+
+  stages {
+    stage('Checkout') {
+      steps { checkoutCode() }
+    }
+
+    stage('Detect change') {
+      steps {
+        script {
+          env.BUILD_NEEDED = changedSince(path: svc.path, force: params.FORCE_BUILD).toString()
+          if (env.BUILD_NEEDED != 'true') {
+            currentBuild.result = 'NOT_BUILT'
+            currentBuild.description = "No changes in ${svc.path}"
+          }
+        }
+      }
+    }
+
+    stage('Build and release') {
+      when { expression { env.BUILD_NEEDED == 'true' } }
+      stages {
+        stage('Test') {
+          steps { unitTest(image: svc.testImage, dir: svc.path, cmd: svc.testCmd, args: svc.testArgs) }
+        }
+        stage('SonarQube') {
+          steps { sonarScan(name: svc.name, dir: svc.path) }
+        }
+        stage('Build image') {
+          steps { buildImage(image: svc.image, context: svc.context) }
+        }
+        stage('Scan image') {
+          steps { scanImage() }
+        }
+        stage('Push image') {
+          steps { pushImage() }
+        }
+        stage('Deploy') {
+          steps { deployK8s(manifest: svc.manifest, image: svc.image) }
+        }
+        stage('Verify') {
+          steps { verifyRollout(deployment: svc.deployment, manifest: svc.manifest) }
+        }
+        stage('Record version') {
+          steps { recordVersion(manifest: svc.manifest, image: svc.image) }
+        }
+      }
+    }
+  }
+
+  post {
+    always { sh 'docker logout || true' }
+  }
+}
