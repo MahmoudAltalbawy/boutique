@@ -7,7 +7,7 @@ def svc = [
   context:    'services/frontend',
   image:      'frontend',
   deployment: 'frontend',
-  manifest:   'frontend.yml',
+  manifest:   'k8s/frontend.yml',
   testImage:  'golang:1.27-alpine',
   testCmd:    'go test ./... -count=1',
   testArgs:   ''
