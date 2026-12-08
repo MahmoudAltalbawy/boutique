@@ -8,7 +8,7 @@ def svc = [
   image:      'currencyservice',
   deployment: 'k8s/currency',
   manifest:   'currency.yml',
-  testImage:  'node:24-alpine',
+  testImage:  'your-dockerhub-username/node-test:24-alpine',
   testCmd:    'npm ci && npm test',
   testArgs:   ''
 ]
