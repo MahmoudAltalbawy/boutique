@@ -6,8 +6,8 @@ def svc = [
   path:       'services/currencyservice',
   context:    'services/currencyservice',
   image:      'currencyservice',
-  deployment: 'k8s/currency',
-  manifest:   'currency.yml',
+  deployment: 'currency',
+  manifest:   'k8s/currency.yml',
   testImage:  'mahmoudaltalbawy10/node-test:24-alpine',
   testCmd:    'npm ci && npm test',
   testArgs:   ''
