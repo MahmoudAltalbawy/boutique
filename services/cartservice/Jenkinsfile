@@ -66,14 +66,9 @@ pipeline {
         stage('Push image') {
           steps { pushImage() }
         }
-        stage('Deploy') {
-          steps { deployK8s(manifest: svc.manifest, image: svc.image) }
-        }
-        stage('Verify') {
-          steps { verifyRollout(deployment: svc.deployment, manifest: svc.manifest) }
-        }
+        
         stage('Record version') {
-          steps { recordVersion(manifest: svc.manifest, image: svc.image) }
+          steps { commitNewTag(manifest: svc.manifest, image: svc.image) }
         }
       }
     }
