@@ -32,7 +32,7 @@ def call(Map cfg) {
     // Update desired image
     dir(cfgDir) {
         sh """
-            sed -E -i 's|^( *image: ).*/${cfg.image}:.*|\\\\1${env.IMAGE}:${env.TAG}|' ${cfg.manifest}
+            sed -E -i 's|^( *image: ).*/${cfg.image}:.*|\\1${env.IMAGE}:${env.TAG}|' ${cfg.manifest}
 
             grep -q 'image: ${env.IMAGE}:${env.TAG}' ${cfg.manifest} || {
                 echo 'Image line was not updated - check ${cfg.manifest}'
