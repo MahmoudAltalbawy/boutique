@@ -8,6 +8,7 @@ def call() {
     sonarServer   : 'sonarqube',               
     dockerCred    : 'docker-hub-cred',
     configRepoCred: 'github-boutique-config-cred',
-    kubeCred      : 'kubeconfig-jenkins'       
+    valuesFile    : 'helm/boutique/values.yaml'
+           
   ]
 }
