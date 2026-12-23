@@ -7,7 +7,7 @@ def svc = [
   context:    'services/currencyservice',
   image:      'currencyservice',
   deployment: 'currency',
-  manifest:   'k8s/currency.yml',
+  key:   'currency',
   testImage:  'mahmoudaltalbawy10/node-test:24-alpine',
   testCmd:    'npm ci && npm test',
   testArgs:   ''
@@ -68,7 +68,7 @@ pipeline {
         }
         
         stage('Record version') {
-          steps { commitNewTag(manifest: svc.manifest, image: svc.image) }
+          steps { commitNewTag(key: svc.key, image: svc.image) }
         }
       }
     }
