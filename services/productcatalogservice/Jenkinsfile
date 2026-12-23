@@ -7,7 +7,7 @@ def svc = [
   context:    'services/productcatalogservice',
   image:      'productcatalogservice',
   deployment: 'catalog',
-  manifest:   'catalog',
+  key:   'catalog',
   testImage:  'golang:1.27-alpine',
   testCmd:    'go test ./... -count=1',
   testArgs:   ''
