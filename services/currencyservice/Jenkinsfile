@@ -5,6 +5,8 @@ def svc = [
   name:       'currencyservice',
   path:       'services/currencyservice',
   context:    'services/currencyservice',
+  pull: true,
+  noCache: true,
   image:      'currencyservice',
   deployment: 'currency',
   key:   'currency',
@@ -58,7 +60,7 @@ pipeline {
           steps { sonarScan(name: svc.name, dir: svc.path) }
         }
         stage('Build image') {
-          steps { buildImage(image: svc.image, context: svc.context) }
+          steps { buildImage(image: svc.image, context: svc.context, pull: svc.pull, noCache: svc.noCache) }
         }
         stage('Scan image') {
           steps { scanImage() }

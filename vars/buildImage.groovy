@@ -1,7 +1,20 @@
+
 // buildImage(image: 'cartservice', context: 'services/cartservice/src')
-// Builds <dockerUser>/<image>:<short sha>. Never tags "latest".
+// Optional: noCache: true, pull: true
 def call(Map cfg) {
-  def d = boutiqueDefaults()
-  env.IMAGE = "${d.dockerUser}/${cfg.image}"
-  sh "docker build -t ${env.IMAGE}:${env.TAG} ${cfg.context}"
+    def d = boutiqueDefaults()
+    env.IMAGE = "${d.dockerUser}/${cfg.image}"
+
+    def flags = []
+    if (cfg.pull) {
+        flags << '--pull'
+    }
+    if (cfg.noCache) {
+        flags << '--no-cache'
+    }
+
+    def buildFlags = flags.join(' ')
+
+    sh "docker build ${buildFlags} -t ${env.IMAGE}:${env.TAG} ${cfg.context}"
 }
+
