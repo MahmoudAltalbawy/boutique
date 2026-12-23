@@ -7,7 +7,7 @@ def svc = [
   context:    'services/productcatalogservice',
   image:      'productcatalogservice',
   deployment: 'catalog',
-  manifest:   'k8s/catalog.yml',
+  manifest:   'catalog',
   testImage:  'golang:1.27-alpine',
   testCmd:    'go test ./... -count=1',
   testArgs:   ''
@@ -67,7 +67,7 @@ pipeline {
           steps { pushImage() }
         }
         stage('Record version') {
-          steps { commitNewTag(manifest: svc.manifest, image: svc.image) }
+          steps { commitNewTag(key: svc.key, image: svc.image) }
         }
       }
     }
