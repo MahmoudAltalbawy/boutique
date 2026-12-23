@@ -67,7 +67,7 @@ pipeline {
           steps { pushImage() }
         }
         stage('Record version') {
-          steps { commitNewTag(manifest: svc.manifest, image: svc.image) }
+          steps { commitNewTag(key: svc.key, image: svc.image) }
         }
       }
     }
