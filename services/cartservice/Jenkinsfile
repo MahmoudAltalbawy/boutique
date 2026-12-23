@@ -7,7 +7,7 @@ def svc = [
   context:    'services/cartservice/src',
   image:      'cartservice',
   deployment: 'cart',
-  manifest:   'k8s/cart.yml',
+  key:   'cart',
   testImage:  'mcr.microsoft.com/dotnet/sdk:10.0',
   testCmd:    'dotnet test',
   testArgs:   '-e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e DOTNET_NOLOGO=1'
@@ -68,7 +68,7 @@ pipeline {
         }
         
         stage('Record version') {
-          steps { commitNewTag(manifest: svc.manifest, image: svc.image) }
+          steps { commitNewTag(key: svc.key, image: svc.image) }
         }
       }
     }
