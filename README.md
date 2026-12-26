@@ -1,22 +1,18 @@
+# Online Boutique: GitOps CI/CD on minikube with Jenkins and Argo CD
 
-# Project Title
-
-A brief description of what this project does and who it's for
-
-# Online Boutique: CI/CD from `git push` to a running Pod on minikube
-
-A hands-off CI/CD pipeline for four services of Google's
+A CI/CD pipeline for four services of Google's
 [Online Boutique](https://github.com/GoogleCloudPlatform/microservices-demo)
 (frontend, productcatalogservice, currencyservice, cartservice) plus Redis.
-A commit on GitHub is tested, analysed, built, scanned, pushed and rolled out to minikube
-with no manual step, and a failed rollout is reverted automatically.
+Jenkins tests, analyses, builds, scans and pushes each changed service, then commits the new image tag
+to the config repo. Argo CD deploys the Helm chart from that repo (sync is currently manual).
 
 | | |
 |---|---|
 | Code repo | `github.com/mahmoudaltalbawy/boutique` (this repo) |
-| Config repo | `github.com/mahmoudaltalbawy/boutique-config` (Kubernetes manifests) |
+| Config repo | `github.com/mahmoudaltalbawy/boutique-config` (Helm chart and Argo CD Application) |
 | Images | `hub.docker.com/u/mahmoudaltalbawy10` |
 | Target | minikube (Docker driver, Calico CNI, ingress addon) |
+| Deployment | Argo CD + Helm |
 | CI tools | Jenkins, SonarQube, Trivy (Docker Compose on an Ubuntu host) |
 
 ---
@@ -67,7 +63,7 @@ Labels, not names, connect a Service to its pods and a NetworkPolicy to its work
 flowchart TB
   subgraph host[Ubuntu host: 16 GB RAM, 4 cores / 8 threads]
     subgraph docker[Docker Engine]
-      jenkins[Jenkins container<br/>docker, kubectl, trivy, sonar-scanner]
+      jenkins[Jenkins container<br/>docker, trivy, sonar-scanner]
       sonar[SonarQube container]
       mk[minikube node: 4 CPU, 6 GB, Calico]
     end
@@ -75,7 +71,12 @@ flowchart TB
   gh[(GitHub: boutique and boutique-config)] --> jenkins
   jenkins --> sonar
   jenkins -->|push images| hub[(Docker Hub)]
-  jenkins -->|kubectl, minikube network| mk
+  jenkins -->|commit image tag| gh
+  subgraph cluster[inside minikube]
+    argo[Argo CD]
+  end
+  argo -->|reads config repo| gh
+  argo -->|sync| mk
   mk -->|pull images| hub
 ```
 
@@ -83,28 +84,24 @@ flowchart TB
 
 ## 2. Repositories
 
-Two private repos, so that code and desired cluster state are separated:
+Two repos keep application code separate from the desired cluster state:
 
 ```
 boutique/                         (code repo, built by Jenkins)
-├── services/
-│   ├── frontend/                 source + Dockerfile + Jenkinsfile
-│   ├── productcatalogservice/
-│   ├── currencyservice/
-│   └── cartservice/              Dockerfile in src/, tests in tests/
-├── vars/                         Jenkins shared library (one step per stage)
+├── services/                     source, Dockerfile and Jenkinsfile per service
+├── vars/                         Jenkins shared library
 └── README.md
 
-boutique-config/                  (desired state, updated by the pipeline)
-├── cart.yml  catalog.yml  currency.yml  frontend.yml  redis.yml
-├── *-service.yml  frontend-config.yml  ingress.yml
-├── *-networkpolicy.yml  default-deny.yml
-└── bootstrap/                    ServiceAccount, Role, RoleBinding (applied by hand only)
+boutique-config/                  (desired state, read by Argo CD)
+├── argocd/                       Argo CD Application and UI ingress (applied by hand)
+└── helm/boutique/
+    ├── Chart.yaml
+    ├── values.yaml               image repositories, tags, replica count
+    └── templates/                Deployments, Services, Ingress, NetworkPolicies
 ```
 
-Why two repos: the pipeline writes a "deployed version" commit to the config repo after every
-successful rollout, so Git always describes what is running. Only the code repo triggers builds,
-so those commits never start a build loop and gives a good stream of tags and lowering the rate of robotic commits
+Jenkins writes only the image tag to the config repo. Those commits never trigger a build, because only
+the code repo does.
 
 ---
 
@@ -124,10 +121,9 @@ flowchart TD
   s --> b[Build image NAME:SHA]
   b --> sc[Trivy scan: fail on HIGH or CRITICAL]
   sc --> p[Push image to Docker Hub]
-  p --> d[Deploy: set new tag in config repo clone, kubectl apply]
-  d --> v{Verify: rollout status, 180 s}
-  v -->|ready| r[Record version: commit and push to boutique-config]
-  v -->|failed or timeout| rb[Restore previous manifest, kubectl apply, fail the build]
+  p --> d[Commit new tag to values.yaml in boutique-config]
+  d --> a[Argo CD: app is OutOfSync]
+  a --> y[Manual sync: rolling update in minikube]
 ```
 
 | Stage | What it does | Fails the build when |
@@ -139,9 +135,9 @@ flowchart TD
 | Build image | `docker build`, tag = short SHA (never `latest`) | the build fails |
 | Scan image | `trivy image --severity HIGH,CRITICAL --exit-code 1` | HIGH or CRITICAL findings |
 | Push image | login with a Jenkins credential, `docker push` | the push fails |
-| Deploy | edits the `image:` line in the config repo clone and runs `kubectl apply` | apply fails |
-| Verify | `kubectl rollout status --timeout=180s`; on failure re-applies the previous manifest | the rollout does not finish |
-| Record version | commits the new tag to `boutique-config` (only after a successful rollout) | the push fails |
+| Record version | updates the service's tag in `values.yaml`, commits and pushes | the update or push fails |
+
+Deployment happens outside Jenkins: Argo CD applies the chart when the application is synced.
 
 | Service | Test command | Test image |
 |---|---|---|
@@ -149,35 +145,33 @@ flowchart TD
 | currencyservice | `npm ci && npm test` | `node-test:24-alpine` |
 | cartservice | `dotnet test` | `mcr.microsoft.com/dotnet/sdk:10.0` |
 
-**Triggers.** Poll SCM runs every 1 minute. A push with an Additional Behaviour that forbid the other jobs from running, and a
-"Detect change" stage makes unchanged services stop in seconds (grey, `NOT_BUILT`), so only the changed
-service goes through the full pipeline. 
+**Triggers.** Each job polls the code repo every 2 minutes. The "Detect change" stage stops unchanged
+services early (`NOT_BUILT`).
 
-**Rollback.** The new manifest is applied but not committed. If the rollout fails or times out, the manifest
-from Git (the previous version) is applied again and the build fails. The config repo therefore never
-contains a version that did not roll out.
+**Rollback.** Revert the tag commit in `boutique-config`, then sync in Argo CD.
 
 **Credentials** (all in Jenkins, none in Git): `docker-hub-cred`, `github-boutique-cred`,
-`github-boutique-config-cred`, `sonar-cred`, `kubeconfig-jenkins`.
+`github-boutique-config-cred`, `sonar-cred`.
 
 ---
 
 ## 4. Kubernetes
 
-- Namespace `boutique`; a Deployment and a Service for each of the four services and for Redis.
+- Namespace `boutique`, 2 replicas per application service by default (`replicaCount`); a Deployment and a Service for each of the four services and for Redis.
 - **Probes:** gRPC probes on the three backends, `httpGet /_healthz` on the frontend, `tcpSocket` on Redis.
   Startup, readiness and liveness are all set.
 - **Resources** (CPU requests/limits and memory requests/limits per container):
 
 | Workload | CPU | Memory |
 |---|---|---|
-| frontend, catalog, currency | 200m / 400m | 320Mi / 640Mi |
+| frontend | 300m / 500m | 520Mi / 840Mi |
+| catalog, currency | 200m / 400m | 320Mi / 640Mi |
 | cart | 400m / 500m | 320Mi / 640Mi |
 | redis | 140m / 250m | 800Mi / 1000Mi |
 
 - **Security context:** `runAsNonRoot`, UID and GID `10001`, `allowPrivilegeEscalation: false`,
   all capabilities dropped, `readOnlyRootFilesystem: true` (Redis gets a writable `emptyDir` at `/data`).
-- **Ingress:** `boutique.local` to `frontend-service:80` (nginx class).
+- **Ingress:** `boutique.local` to `frontend-service:80` and `argocd.local` to `argocd-server:80` (nginx class).
 - **Configuration:** the frontend's service addresses are in the ConfigMap `frontend-config`.
 - **Storage:** none persistent. Redis holds only shopping carts, as ephemeral session data (`emptyDir`).
 
@@ -194,15 +188,9 @@ opens only what is needed:
 | cart | frontend (7070) | redis 6379, DNS |
 | redis | cart (6379) | none |
 
-### Least-privilege deployer (hardening)
-
-`bootstrap/` holds a ServiceAccount `jenkins` and a Role `pipe-servant`. The role can only manage
-Deployments and read ReplicaSets and Pods in `boutique`. Jenkins deploys with a kubeconfig built from this
-account's token instead of the cluster-admin certificate. Those files are applied by hand and never by a pipeline.
-
 ### Secrets
 
-No secret is stored in either repo. Tokens, keys and the kubeconfig live only in Jenkins credentials.
+No secret is stored in either repo. Tokens and keys live only in Jenkins credentials.
 
 ---
 
@@ -212,31 +200,33 @@ No secret is stored in either repo. Tokens, keys and the kubeconfig live only in
 and two GitHub deploy keys (one read-only on the code repo, one with write access on the config repo).
 
 ```bash
-# 1. host settings for SonarQube
+# 1. host setting for SonarQube
 sudo sysctl -w vm.max_map_count=524288
 
 # 2. cluster
 minikube start --driver=docker --cpus=4 --memory=6144 --cni=calico --addons=ingress
-kubectl create namespace boutique
 
-# 3. application (from a clone of boutique-config; file names as in the repo)
-kubectl apply -f redis.yml -f redis-service.yml
-kubectl apply -f cart.yml -f cart-service.yml -f catalog.yml -f catalog-service.yml \
-              -f currency.yml -f currency-service.yml
-kubectl apply -f frontend-config.yml -f frontend.yml -f frontend-service.yml -f ingress.yml
-echo "$(minikube ip) boutique.local" | sudo tee -a /etc/hosts
-kubectl apply -f cart-networkpolicy.yml -f frontend-networkpolicy.yml -f catalog-networkpolicy.yml \
-              -f currency-networkpolicy.yml -f redis-networkpolicy.yml
-kubectl apply -f default-deny.yml
-kubectl apply -f bootstrap/                  # optional: deployer ServiceAccount and Role
+# 3. Argo CD
+kubectl create namespace argocd
+kubectl apply -n argocd --server-side -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
 
-# 4. CI tools: Jenkins (docker, kubectl, trivy, sonar-scanner) and SonarQube
-echo "DOCKER_GID=$(getent group docker | cut -d: -f3)" > .env
-docker compose up -d --build                 # Jenkins on :8080, SonarQube on :9000
+# 4. application (from a clone of boutique-config)
+kubectl apply -f argocd/boutique.yml
+echo "$(minikube ip) boutique.local argocd.local" | sudo tee -a /etc/hosts
+
+# 5. Argo CD over plain HTTP behind the ingress (local lab only)
+kubectl -n argocd patch configmap argocd-cmd-params-cm --type merge -p '{"data":{"server.insecure":"true"}}'
+kubectl -n argocd rollout restart deployment argocd-server
+# applied once by hand: the UI is needed before the first sync
+kubectl apply -f argocd/argo-ing.yml
 ```
 
+Then open `http://argocd.local` and sync `boutique`.
+
+Jenkins and SonarQube run with Docker Compose on the host (the Compose files are not in this repo).
+
 **Jenkins setup:** install the plugins (Git, Pipeline, Credentials Binding, SSH Agent, SonarQube Scanner,
-Docker Pipeline, Kubernetes CLI), add the five credentials above, add a SonarQube server named `sonarqube`
+Docker Pipeline), add the four credentials above, add a SonarQube server named `sonarqube`
 (`http://sonarqube:9000`) and a SonarQube webhook to `http://jenkins:8080/sonarqube-webhook/`, and register
 the library `boutique-lib` (this repo, branch `main`). Create four *Pipeline script from SCM* jobs with Script Path
 `services/<service>/Jenkinsfile`, run each once, then pushes start them.
@@ -246,27 +236,5 @@ the library `boutique-lib` (this repo, branch `main`). Create four *Pipeline scr
 1. Edit one line in a frontend template, for example a heading in `services/frontend/templates/`.
 2. `git commit` and `git push`.
 3. Only the frontend job runs the full pipeline; the other three show grey.
-4. `boutique-config` rec    eives a new commit `frontend: deploy <sha>`.
-5. Reload `http://boutique.local`: the change is live, with no manual Jenkins or kubectl step.
-
----
-
-## 6. Proof
-
-| Evidence | Screenshot |
-|---|---|
-| frontend pipeline green | `docs/screenshots/01-pipeline-frontend.png` |
-| productcatalogservice pipeline green | `docs/screenshots/02-pipeline-productcatalog.png` |
-| currencyservice pipeline green | `docs/screenshots/03-pipeline-currency.png` |
-| cartservice pipeline green | `docs/screenshots/04-pipeline-cart.png` |
-| SonarQube dashboard | `docs/screenshots/05-sonarqube.png` |
-| `kubectl get pods -n boutique` | `docs/screenshots/06-pods.png` |
-| shop in the browser at `boutique.local` | `docs/screenshots/07-shop.png` |
-| unchanged services skipped (grey) | `docs/screenshots/08-skipped-builds.png` |
-| NetworkPolicy blocks an unlabelled pod | `docs/screenshots/09-networkpolicy.png` |
-| failed rollout reverted (optional) | `docs/screenshots/10-rollback.png` |
-
-![frontend pipeline](docs/screenshots/01-pipeline-frontend.png)
-![shop](docs/screenshots/07-shop.png)
-
----
+4. `boutique-config` receives a new commit `frontend: deploy <sha>`.
+5. Sync `boutique` in Argo CD, then reload `http://boutique.local` to see the change.
