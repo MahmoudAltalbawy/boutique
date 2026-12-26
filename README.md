@@ -218,7 +218,7 @@ echo "$(minikube ip) boutique.local argocd.local" | sudo tee -a /etc/hosts
 kubectl -n argocd patch configmap argocd-cmd-params-cm --type merge -p '{"data":{"server.insecure":"true"}}'
 kubectl -n argocd rollout restart deployment argocd-server
 # applied once by hand: the UI is needed before the first sync
-kubectl apply -f argocd/argo-ing.yml
+kubectl apply -f argocd/
 ```
 
 Then open `http://argocd.local` and sync `boutique`.
